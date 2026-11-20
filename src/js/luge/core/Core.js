@@ -45,7 +45,8 @@ class Luge {
         external: false
       },
       transition: {
-        reload: false
+        reload: false,
+        viewTransition: false
       },
       credits: {
         show: true

@@ -76,9 +76,10 @@ class LifeCycle {
    * Start a cycle
    * @param {String} cycleName Cycle name
    */
-  cycle (cycleName) {
+  cycle (cycleName, wrappers = {}) {
     if (this.cycles[cycleName]) {
       this.cycles[cycleName].current = 0
+      this.cycles[cycleName].wrappers = wrappers
 
       if (this.debug) {
         console.log('Start cycle: ' + cycleName)
@@ -108,6 +109,8 @@ class LifeCycle {
         event.forEach(eventName => {
           this.do(cycleName, eventName)
         })
+      } else if (this.cycles[cycleName].wrappers?.[event]) {
+        this.cycles[cycleName].wrappers[event](() => this.do(cycleName, event))
       } else {
         this.do(cycleName, event)
       }

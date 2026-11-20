@@ -48,6 +48,13 @@ export default class Transition extends Plugin {
       this.reload = this.currentPage.hasAttribute('data-lg-reload') ? true : this.luge._settings.transition.reload
     }
 
+    this.useViewportHistory = !this.reload && this.luge._settings.transition.viewTransition && typeof document.startViewTransition === 'function'
+    if (this.useViewportHistory) {
+      history.scrollRestoration = 'manual'
+      this.scrollPositions = new Map()
+      this.entryKey = this.historyKey()
+    }
+
     this.initLoader()
 
     if (!this.reload) {
@@ -151,6 +158,7 @@ export default class Transition extends Plugin {
     this.url = url
     this.historyNavigation = fromHistory
 
+    this.useViewTransition = false
     if (this.reload) {
       // Prefetch new URL
       const prefetchLink = document.createElement('link')
@@ -167,15 +175,27 @@ export default class Transition extends Plugin {
       this.luge.lifecycle._cycle('reload')
     } else {
       this.isNavigating = true
-      this.luge.lifecycle._cycle('transition')
+      this.useViewTransition = this.useViewportHistory && !this.linkTransition && !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      if (this.useViewTransition) {
+        this.luge.lifecycle._cycle('transition', { pageCreate: run => this.captureViewport(run) })
+      } else {
+        this.luge.lifecycle._cycle('transition')
+      }
     }
   }
 
   /**
    * Start the latest queued navigation after the current cycle has finished.
    */
-  navigationComplete (cycle) {
+  async navigationComplete (cycle) {
     if (cycle !== 'transition') return
+
+    if (this.view) {
+      // Reveals may start before the snapshots finish. Serialize the next navigation.
+      await this.view.finished.catch(() => {})
+      this.view = null
+      this.pageInReady = null
+    }
 
     // LifeCycle queues its final proceed after emitting afterReveal. Let that
     // frame finish before another cycle can reset its shared counters.
@@ -188,6 +208,54 @@ export default class Transition extends Plugin {
         this.navigateTo(pending.url, pending.fromHistory)
       }
     }))
+  }
+
+  // Keep separate scroll positions even for repeat visits to the same URL.
+  historyKey () {
+    if (!history.state?.lugeEntry) {
+      history.replaceState({ ...history.state, lugeEntry: Math.random().toString(36).slice(2) }, '')
+    }
+    return history.state.lugeEntry
+  }
+
+  captureViewport (createPage) {
+    const root = document.documentElement
+    const lenis = this.luge.smoothscroll?.lenis
+    const resumeScroll = lenis && !lenis.isStopped
+    if (resumeScroll) lenis.stop()
+    root.classList.add('lg-view-transition')
+    // The swap runs synchronously. Waiting for a lifecycle frame here can stall capture.
+    this.view = document.startViewTransition(createPage)
+    const view = this.view
+    const animate = this.luge._settings.transition.animateView
+    if (animate) {
+      // Hold the snapshots until the caller's animation settles. A skipped capture
+      // still commits the new page and never starts the animation.
+      this.pageInReady = new Promise(resolve => {
+        view.finished.then(resolve, resolve)
+        view.ready.then(async () => {
+          // A paused animation on the snapshot tree keeps a Level 1 transition alive.
+          // Both keyframes are identical; the caller controls all visible motion.
+          const hold = root.animate([{ opacity: 1 }, { opacity: 1 }], {
+            duration: 1000,
+            pseudoElement: '::view-transition'
+          })
+          hold.pause()
+          try {
+            await Promise.race([animate(view, resolve), view.finished])
+          } finally {
+            hold.cancel()
+          }
+        }).catch(() => view.skipTransition())
+      })
+    } else {
+      view.ready.catch(() => {})
+    }
+    const clear = () => {
+      root.classList.remove('lg-view-transition')
+      if (resumeScroll) lenis.start()
+    }
+    this.view.finished.then(clear, clear)
   }
 
   /**
@@ -274,11 +342,15 @@ export default class Transition extends Plugin {
             throw new Error('Navigation request failed: ' + response.status)
           }
           return response.text()
-        }).then(function (body) {
+        }).then(async function (body) {
           self.pageFetched = body
+          if (self.useViewTransition && self.luge._settings.transition.prepare) {
+            self.fetchedDocument = new DOMParser().parseFromString(body, 'text/html')
+            await self.luge._settings.transition.prepare(self.fetchedDocument)
+          }
 
           done()
-        }, () => {
+        }).catch(() => {
           // Let the browser handle offline/error pages; do not advance with invalid HTML.
           window.location.assign(self.pendingNavigation ? self.pendingNavigation.url : url)
         })
@@ -291,7 +363,17 @@ export default class Transition extends Plugin {
    */
   pageCreate (done) {
     // Convert data to HTML
-    const html = new DOMParser().parseFromString(this.pageFetched, 'text/html')
+    const html = this.fetchedDocument || new DOMParser().parseFromString(this.pageFetched, 'text/html')
+    this.fetchedDocument = null
+    if (this.useViewportHistory) {
+      if (this.entryKey) this.scrollPositions.set(this.entryKey, window.scrollY)
+      if (!this.historyNavigation && !this.pendingNavigation?.fromHistory) {
+        history.replaceState({ ...history.state, lugeScroll: window.scrollY }, '')
+      }
+      this.newScrollTop = this.historyNavigation
+        ? this.scrollPositions.get(history.state?.lugeEntry) ?? history.state?.lugeScroll ?? 0
+        : 0
+    }
 
     // Get containers
     const newPage = html.querySelector('[data-lg-page]')
@@ -300,7 +382,7 @@ export default class Transition extends Plugin {
       // Switch containers
       this.currentPage.insertAdjacentElement('beforebegin', newPage)
 
-      newPage.style.opacity = 0
+      if (!this.useViewTransition) newPage.style.opacity = 0
 
       this.currentPage.style.opacity = 0
       this.currentPage.style.position = 'absolute'
@@ -338,9 +420,15 @@ export default class Transition extends Plugin {
       left: 0,
       behavior: 'instant'
     })
-    window.scrollTop = 0
-    window.smoothScrollTop = 0
-    window.unifiedScrollTop = 0
+    if (this.useViewportHistory) {
+      const lenis = this.luge.smoothscroll?.lenis
+      lenis?.resize()
+      lenis?.scrollTo(window.scrollY, { immediate: true, force: true })
+    }
+    const scrollTop = this.useViewportHistory ? window.scrollY : 0
+    window.scrollTop = scrollTop
+    window.smoothScrollTop = scrollTop
+    window.unifiedScrollTop = scrollTop
 
     this.prevScrollTop = 0
     this.newScrollTop = 0
@@ -352,6 +440,10 @@ export default class Transition extends Plugin {
     // its forward entries, including when traversal overlaps a pending fetch.
     if (!this.historyNavigation && !this.pendingNavigation?.fromHistory && new URL(this.url, window.location.href).href !== window.location.href) {
       history.pushState(null, null, this.url)
+    }
+    if (this.useViewportHistory) {
+      // An intermediate page superseded by Back does not own the selected history entry.
+      this.entryKey = this.pendingNavigation?.fromHistory ? null : this.historyKey()
     }
 
     done()
@@ -383,6 +475,10 @@ export default class Transition extends Plugin {
    * @param {Function} done Done function
    */
   pageOut (done) {
+    if (this.useViewTransition) {
+      done()
+      return
+    }
     const self = this
     const page = document.querySelector('[data-lg-page]')
 
@@ -450,6 +546,11 @@ export default class Transition extends Plugin {
    * @param {Function} done Done function
    */
   pageIn (done) {
+    if (this.view) {
+      const ready = this.pageInReady || this.view.finished
+      ready.then(done, done)
+      return
+    }
     const page = document.querySelector('[data-lg-page]')
 
     if (page) {
@@ -519,6 +620,11 @@ export default class Transition extends Plugin {
     }
 
     if (url.pathname !== window.location.pathname) {
+      if (this.useViewportHistory) {
+        this.view?.skipTransition()
+        this.navigateTo(window.location.href, true)
+        return
+      }
       this.prevScrollTop = window.scrollY
 
       this.luge.ticker.nextTick(() => {
