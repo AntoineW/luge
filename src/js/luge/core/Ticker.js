@@ -40,17 +40,16 @@ class Ticker {
 
   /**
    * Remove a tick function
-   * @param {String} id Tick ID
+   * @param {Function} callback Tick function
    * @param {Object} context Context
    */
   remove (callback, context) {
-    const self = this
+    const entry = this.callbacks.find(object => object.cb === callback && object.context === context)
+    if (!entry) return
 
-    this.callbacks.forEach((object, index) => {
-      if (object.cb === callback && object.context === context) {
-        delete self.callbacks[index]
-      }
-    })
+    // An in-progress tick still holds the original list.
+    entry.removed = true
+    this.callbacks = this.callbacks.filter(object => object !== entry)
   }
 
   /**
@@ -85,16 +84,15 @@ class Ticker {
    * Call tick functions
    */
   tick (nowTime) {
-    const self = this
-
     this.callbacks.forEach(object => {
-      object.cb.apply(object.context, [nowTime])
+      if (!object.removed) object.cb.apply(object.context, [nowTime])
     })
 
-    this.onceCallbacks.forEach((object, index) => {
-      object.cb.apply(object.context, [nowTime])
+    if (!this.onceCallbacks.length) return
 
-      delete self.onceCallbacks[index]
+    const callbacks = this.onceCallbacks.splice(0)
+    callbacks.forEach(object => {
+      object.cb.apply(object.context, [nowTime])
     })
   }
 }

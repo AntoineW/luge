@@ -1,6 +1,6 @@
 {
   "name": "@waaark/luge",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Front-end animation plugin for uncreative developers",
   "author": "Antoine Wodniack <hello@wodniack.dev> (https://wodniack.dev)",
   "homepage": "https://luge.cool",
@@ -45,7 +45,7 @@
   "devDependencies": {
     "autoprefixer": "10.4.21",
     "bowser": "2.11.0",
-    "lenis": "1.3.5",
+    "lenis": "1.3.32",
     "microbundle": "0.15.1",
     "npm-run-all": "4.1.5",
     "postcss": "8.5.32",

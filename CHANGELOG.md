@@ -1,5 +1,10 @@
 ﻿# Changelog
 
+## 1.0.1
+
+- Update bundled Lenis to 1.3.32, which respects reduced motion by default.
+- Drain one-shot ticker callbacks each frame and compact removed listeners without skipping other callbacks.
+
 ## 1.0.0 — 2026-11-09
 
 - Refresh the documentation and demos for the current API.
