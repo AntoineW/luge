@@ -234,6 +234,7 @@ export default class Reveal extends Plugin {
     })
 
     this.elements = []
+    this.removed = []
 
     done()
   }
