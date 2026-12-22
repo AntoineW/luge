@@ -1,5 +1,9 @@
 ﻿# Changelog
 
+## 1.0.2
+
+- Release the revealed elements of each page left, which kept every page in memory with the Transition plugin.
+
 ## 1.0.1
 
 - Update bundled Lenis to 1.3.32, which respects reduced motion by default.
